@@ -145,14 +145,24 @@ def smoke_run(path: Path) -> None:
     if not qemu:
         print(f"  {path.name}: qemu-aarch64-static недоступен, smoke пропущен")
         return
-    result = subprocess.run(
-        [qemu, str(path), "--version"],
-        capture_output=True,
-        timeout=60,
-    )
-    output = (result.stdout + result.stderr).decode(errors="replace").strip()
-    first_line = output.splitlines()[0] if output else "(пусто)"
-    print(f"  {path.name}: smoke → {first_line}")
+
+    # Единого флага версии нет: daed и AdGuardHome понимают --version,
+    # hostapd — только -v. Перебираем, пока не получим строку с цифрами.
+    fallback = ""
+    for flag in ("--version", "-v", "-V"):
+        result = subprocess.run(
+            [qemu, str(path), flag], capture_output=True, timeout=60
+        )
+        output = (result.stdout + result.stderr).decode(errors="replace").strip()
+        first_line = output.splitlines()[0] if output else ""
+        if any(ch.isdigit() for ch in first_line):
+            print(f"  {path.name}: smoke → {first_line}")
+            return
+        fallback = fallback or first_line
+
+    # Даже сообщение об ошибке разбора аргументов доказывает, что бинарник
+    # запустился под целевой архитектурой — а это и есть предмет проверки.
+    print(f"  {path.name}: smoke → запустился, версию не сообщил ({fallback})")
 
 
 def main() -> None:

@@ -32,10 +32,10 @@ components:
 
   hostapd:
     repo: https://github.com/kondr1/marvin-vendor-builds
-    version: TODO(build)   # тег релиза vendor-builds, напр. hostapd-v2.11-1
+    version: hostapd-v2.11-1
     asset: hostapd
-    url: TODO(build)
-    sha256: TODO(build)
+    url: https://github.com/kondr1/marvin-vendor-builds/releases/download/hostapd-v2.11-1/hostapd
+    sha256: 605cb9bbfe6cb8b15b342f6b93d19f6c204f70b09ecd5826f09b63944da4a86c
     unpack: none
     binary: hostapd
     license: BSD

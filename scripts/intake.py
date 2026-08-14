@@ -88,6 +88,45 @@ def unpack(kind: str, archive: Path, into: Path) -> None:
         fail(f"неизвестный способ распаковки: {kind}")
 
 
+def is_elf(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def locate_binary(name: str, tree: Path, hint: str) -> Path:
+    """Ищет бинарник в распакованном артефакте.
+
+    Upstream меняет раскладку архивов между релизами: файл лежит то в корне,
+    то в подкаталоге, то называется по имени ассета. Жёсткий путь превращает
+    такое изменение в загадочную ошибку, поэтому поиск идёт от точного пути к
+    имени, а затем к единственному ELF в дереве.
+    """
+    exact = tree / hint
+    if exact.is_file():
+        return exact
+
+    basename = Path(hint).name
+    by_name = [p for p in tree.rglob(basename) if p.is_file()]
+    if len(by_name) == 1:
+        print(f"  {name}: найден по имени — {by_name[0].relative_to(tree)}")
+        return by_name[0]
+
+    elves = [p for p in tree.rglob("*") if p.is_file() and is_elf(p)]
+    if len(elves) == 1:
+        print(f"  {name}: найден единственный ELF — {elves[0].relative_to(tree)}")
+        return elves[0]
+
+    listing = "\n".join(f"    {p.relative_to(tree)}" for p in sorted(tree.rglob("*")))
+    fail(
+        f"{name}: не удалось однозначно определить бинарник (искали {hint}).\n"
+        f"  содержимое артефакта:\n{listing}"
+    )
+    raise AssertionError("недостижимо")
+
+
 def verify_binary(path: Path) -> None:
     """Архитектура, статичность, отсутствие shared-зависимостей."""
     subprocess.run(
@@ -148,9 +187,7 @@ def main() -> None:
             shutil.rmtree(workdir)
         unpack(spec.get("unpack", "none"), archive, workdir)
 
-        binary = workdir / spec["binary"]
-        if not binary.exists():
-            fail(f"{name}: в артефакте нет {spec['binary']}")
+        binary = locate_binary(name, workdir, spec["binary"])
 
         target = BUNDLE / "bin" / Path(spec["binary"]).name
         shutil.copy2(binary, target)

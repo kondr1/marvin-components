@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Verified intake компонентов и сборка bundle.
+"""Verified intake of components and bundle assembly.
 
-Ничего не компилирует: скачивает пиннутые артефакты, проверяет их и
-раскладывает в bundle по контракту (component-bundle.md в marvin-research).
+Compiles nothing: downloads the pinned artifacts, verifies them and lays them
+out into a bundle according to the contract (component-bundle.md in
+marvin-research).
 
-Запускается одинаково локально и в CI, внутри контейнера intake:
-  docker run --rm -v "$PWD:/work" -w /work <образ-по-digest> \
+Runs identically locally and in CI, inside the intake container:
+  docker run --rm -v "$PWD:/work" -w /work <image-by-digest> \
     python3 scripts/intake.py
 
-Правила, которые здесь важнее удобства:
-  - никакого "latest": версия и URL берутся только из lock-файла;
-  - SHA256 сверяется до распаковки, а не после;
-  - "TODO(build)" в контрольной сумме — не повод пропустить проверку молча:
-    значение фиксируется при первой загрузке и печатается, чтобы попасть в
-    lock-файл осознанным коммитом.
+Rules that outrank convenience here:
+  - no "latest": the version and the URL come from the lock file only;
+  - SHA256 is checked before unpacking, not after;
+  - a "TODO(build)" checksum is no excuse to skip verification silently: the
+    value is captured on the first download and printed, so that it lands in
+    the lock file through a deliberate commit.
 """
 
 import hashlib
@@ -39,7 +40,7 @@ def log(msg: str) -> None:
 
 
 def fail(msg: str) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
+    print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -59,16 +60,16 @@ def sha256_of(path: Path) -> str:
 
 
 def fetch_verified(name: str, url: str, expected: str, dest: Path) -> str:
-    """Скачивает и сверяет контрольную сумму. Возвращает фактическую."""
+    """Download and verify the checksum. Returns the actual one."""
     if url == TODO or not url:
-        fail(f"{name}: URL не зафиксирован в lock-файле")
+        fail(f"{name}: URL is not pinned in the lock file")
     download(url, dest)
     actual = sha256_of(dest)
     if expected == TODO or not expected:
-        print(f"  {name}: SHA256 не был зафиксирован, получено {actual}")
-        print(f"  впиши это значение в {LOCK.name} отдельным коммитом")
+        print(f"  {name}: SHA256 was not pinned, got {actual}")
+        print(f"  record this value in {LOCK.name} in a separate commit")
     elif actual != expected:
-        fail(f"{name}: SHA256 не совпал\n  получено:  {actual}\n  ожидалось: {expected}")
+        fail(f"{name}: SHA256 mismatch\n  got:      {actual}\n  expected: {expected}")
     else:
         print(f"  {name}: SHA256 ok")
     return actual
@@ -85,7 +86,7 @@ def unpack(kind: str, archive: Path, into: Path) -> None:
     elif kind == "none":
         shutil.copy2(archive, into / archive.name)
     else:
-        fail(f"неизвестный способ распаковки: {kind}")
+        fail(f"unknown unpack method: {kind}")
 
 
 def is_elf(path: Path) -> bool:
@@ -97,12 +98,12 @@ def is_elf(path: Path) -> bool:
 
 
 def locate_binary(name: str, tree: Path, hint: str) -> Path:
-    """Ищет бинарник в распакованном артефакте.
+    """Find the binary inside the unpacked artifact.
 
-    Upstream меняет раскладку архивов между релизами: файл лежит то в корне,
-    то в подкаталоге, то называется по имени ассета. Жёсткий путь превращает
-    такое изменение в загадочную ошибку, поэтому поиск идёт от точного пути к
-    имени, а затем к единственному ELF в дереве.
+    Upstream changes the archive layout between releases: the file sits in the
+    root, or in a subdirectory, or is named after the asset. A hardcoded path
+    turns such a change into a cryptic failure, so the search goes from the
+    exact path to the file name, and then to the only ELF in the tree.
     """
     exact = tree / hint
     if exact.is_file():
@@ -111,24 +112,24 @@ def locate_binary(name: str, tree: Path, hint: str) -> Path:
     basename = Path(hint).name
     by_name = [p for p in tree.rglob(basename) if p.is_file()]
     if len(by_name) == 1:
-        print(f"  {name}: найден по имени — {by_name[0].relative_to(tree)}")
+        print(f"  {name}: found by name — {by_name[0].relative_to(tree)}")
         return by_name[0]
 
     elves = [p for p in tree.rglob("*") if p.is_file() and is_elf(p)]
     if len(elves) == 1:
-        print(f"  {name}: найден единственный ELF — {elves[0].relative_to(tree)}")
+        print(f"  {name}: found the only ELF — {elves[0].relative_to(tree)}")
         return elves[0]
 
     listing = "\n".join(f"    {p.relative_to(tree)}" for p in sorted(tree.rglob("*")))
     fail(
-        f"{name}: не удалось однозначно определить бинарник (искали {hint}).\n"
-        f"  содержимое артефакта:\n{listing}"
+        f"{name}: could not unambiguously identify the binary (looked for {hint}).\n"
+        f"  artifact contents:\n{listing}"
     )
-    raise AssertionError("недостижимо")
+    raise AssertionError("unreachable")
 
 
 def verify_binary(path: Path) -> None:
-    """Архитектура, статичность, отсутствие shared-зависимостей."""
+    """Architecture, staticness, absence of shared-library dependencies."""
     subprocess.run(
         [str(ROOT / "scripts" / "verify-artifact.sh"), str(path), "aarch64"],
         check=True,
@@ -136,18 +137,18 @@ def verify_binary(path: Path) -> None:
 
 
 def smoke_run(path: Path) -> None:
-    """Бинарник должен хотя бы стартовать под эмуляцией.
+    """The binary must at least start under emulation.
 
-    Проверка слабая по смыслу, но ловит сильные отказы: не та архитектура,
-    битый артефакт, отсутствующий загрузчик.
+    A weak check in principle, but it catches the hard failures: wrong
+    architecture, corrupted artifact, missing loader.
     """
     qemu = shutil.which("qemu-aarch64-static")
     if not qemu:
-        print(f"  {path.name}: qemu-aarch64-static недоступен, smoke пропущен")
+        print(f"  {path.name}: qemu-aarch64-static unavailable, smoke run skipped")
         return
 
-    # Единого флага версии нет: daed и AdGuardHome понимают --version,
-    # hostapd — только -v. Перебираем, пока не получим строку с цифрами.
+    # There is no single version flag: daed and AdGuardHome understand
+    # --version, hostapd only -v. Try them until a line with digits comes back.
     fallback = ""
     for flag in ("--version", "-v", "-V"):
         result = subprocess.run(
@@ -160,9 +161,9 @@ def smoke_run(path: Path) -> None:
             return
         fallback = fallback or first_line
 
-    # Даже сообщение об ошибке разбора аргументов доказывает, что бинарник
-    # запустился под целевой архитектурой — а это и есть предмет проверки.
-    print(f"  {path.name}: smoke → запустился, версию не сообщил ({fallback})")
+    # Even an argument-parsing error message proves that the binary ran under
+    # the target architecture — which is exactly what this check is about.
+    print(f"  {path.name}: smoke → started, reported no version ({fallback})")
 
 
 def main() -> None:
@@ -183,10 +184,10 @@ def main() -> None:
         "geo_assets": {},
     }
 
-    log("Компоненты")
+    log("Components")
     for name, spec in lock["components"].items():
         if spec.get("url") == TODO:
-            print(f"  {name}: пропущен, пин не зафиксирован (TODO(build))")
+            print(f"  {name}: skipped, pin not recorded yet (TODO(build))")
             continue
 
         archive = DOWNLOADS / spec["asset"]
@@ -215,10 +216,10 @@ def main() -> None:
             "built_by": spec.get("built_by", "upstream"),
         }
 
-    log("Данные маршрутизации dae")
+    log("dae routing data")
     for name, spec in (lock.get("geo_assets") or {}).items():
         if spec.get("url") == TODO:
-            print(f"  {name}: пропущен, пин не зафиксирован")
+            print(f"  {name}: skipped, pin not recorded yet")
             continue
         archive = DOWNLOADS / f"{name}.dat"
         actual = fetch_verified(name, spec["url"], spec.get("sha256", ""), archive)
@@ -231,9 +232,9 @@ def main() -> None:
             "upstream_url": spec["url"],
         }
 
-    # GPL/AGPL требуют, чтобы к бинарнику прилагался доступ к исходникам
-    # именно этой версии. Ссылка сохраняется рядом с лицензией компонента.
-    log("Лицензии и corresponding source")
+    # GPL/AGPL require that the binary be accompanied by access to the sources
+    # of exactly this version. The link is stored next to the component license.
+    log("Licenses and corresponding source")
     for name, spec in lock["components"].items():
         if name not in manifest["components"]:
             continue

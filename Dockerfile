@@ -1,9 +1,9 @@
-# Контейнер intake компонентов Marvin.
+# Intake container for Marvin components.
 #
-# Здесь ничего не компилируется: только скачивание, проверка и упаковка.
-# qemu-user нужен для smoke-запуска arm64-бинарников (`--version`) на x86 —
-# это единственное допустимое применение эмуляции: убедиться, что бинарник
-# вообще стартует, до того как он попадёт в образ.
+# Nothing is compiled here: only downloading, verification and packaging.
+# qemu-user is needed to smoke-run arm64 binaries (`--version`) on x86 — the
+# only legitimate use of emulation here: confirm that the binary starts at all
+# before it ends up in the image.
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

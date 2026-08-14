@@ -1,9 +1,11 @@
-# Зеркало пинов. Источник истины — тот же файл в приватном marvin-research.
+# Mirror of the pins. The source of truth is the same file in the private
+# marvin-research repository.
 #
-# Расхождение зеркала не опасно: при сборке образа родитель сверяет
-# bundle.manifest.yaml со своим lock-файлом и отказывается собирать образ при
-# несовпадении версии или контрольной суммы. Поэтому синхронизация здесь
-# ручная и простая, а гарантию даёт проверка на потреблении.
+# The mirror drifting out of sync is not dangerous: when the image is built,
+# the parent compares bundle.manifest.yaml against its own lock file and
+# refuses to build the image if a version or a checksum does not match. That is
+# why syncing here is manual and simple — the guarantee comes from the check at
+# the point of consumption.
 
 schema_version: 1
 updated: 2026-08-14
@@ -41,8 +43,8 @@ components:
     license: BSD
     built_by: marvin-vendor-builds
 
-# Данные маршрутизации dae: без них доменный split не работает. Релизы
-# ежедневные, поэтому это снапшот, а не долгоживущая версия.
+# dae routing data: without it domain-based split routing does not work.
+# Releases are daily, so this is a snapshot rather than a long-lived version.
 geo_assets:
   geoip:
     url: https://github.com/v2fly/geoip/releases/download/202608050239/geoip.dat

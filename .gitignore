@@ -1,6 +1,7 @@
 /downloads/
 /bundle/
 /out/
+__pycache__/
 *.zip
 *.tar.gz
 *.tar.zst

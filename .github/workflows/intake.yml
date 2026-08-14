@@ -14,9 +14,9 @@ on:
       - scripts/**
   workflow_dispatch:
 
-# Коммит с обновлённым container.digest делает workflow "container" под
-# GITHUB_TOKEN, а такие пуши не запускают другие workflow. После бампа digest
-# intake запускать вручную: gh workflow run intake.yml
+# The commit that updates container.digest is made by the "container" workflow
+# under GITHUB_TOKEN, and such pushes do not trigger other workflows. After a
+# digest bump, run intake manually: gh workflow run intake.yml
 
 concurrency:
   group: intake-${{ github.ref }}
@@ -38,8 +38,8 @@ jobs:
                 2>/dev/null | sha256sum | cut -c1-16)
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
-      # Артефакты upstream неизменяемы: одна и та же версия — один и тот же
-      # файл, качать повторно незачем.
+      # Upstream artifacts are immutable: the same version means the same file,
+      # so there is no point in downloading it again.
       - uses: actions/cache@v4
         with:
           path: downloads
@@ -61,7 +61,7 @@ jobs:
             -e BUNDLE_VERSION="$(date -u +%Y-%m-%d).${{ github.run_number }}" \
             "$image" python3 scripts/intake.py
 
-      - name: Упаковка
+      - name: Package
         run: |
           tar --zstd -cf "marvin-bundle.tar.zst" -C bundle .
           sha256sum marvin-bundle.tar.zst | tee marvin-bundle.tar.zst.sha256

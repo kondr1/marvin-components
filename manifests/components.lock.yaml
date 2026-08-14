@@ -1,0 +1,56 @@
+# Зеркало пинов. Источник истины — тот же файл в приватном marvin-research.
+#
+# Расхождение зеркала не опасно: при сборке образа родитель сверяет
+# bundle.manifest.yaml со своим lock-файлом и отказывается собирать образ при
+# несовпадении версии или контрольной суммы. Поэтому синхронизация здесь
+# ручная и простая, а гарантию даёт проверка на потреблении.
+
+schema_version: 1
+updated: 2026-08-14
+target_arch: arm64
+
+components:
+  daed:
+    repo: https://github.com/daeuniverse/daed
+    version: v1.27.0
+    asset: daed-linux-arm64.zip
+    url: https://github.com/daeuniverse/daed/releases/download/v1.27.0/daed-linux-arm64.zip
+    sha256: c6ebb791d397f26ec9ccbb9f3cdffbd359afb7c06ae6223fb84bf43fd3ef3a9e
+    unpack: zip
+    binary: daed
+    license: AGPL-3.0
+
+  adguardhome:
+    repo: https://github.com/AdguardTeam/AdGuardHome
+    version: v0.107.78
+    asset: AdGuardHome_linux_arm64.tar.gz
+    url: https://github.com/AdguardTeam/AdGuardHome/releases/download/v0.107.78/AdGuardHome_linux_arm64.tar.gz
+    sha256: 71ef6d495d6d3fae45e6a80a172d44ae7f5aa528794cf927bb52fd5bff034eae
+    unpack: tar
+    binary: AdGuardHome/AdGuardHome
+    license: GPL-3.0
+
+  hostapd:
+    repo: https://github.com/kondr1/marvin-vendor-builds
+    version: TODO(build)   # тег релиза vendor-builds, напр. hostapd-v2.11-1
+    asset: hostapd
+    url: TODO(build)
+    sha256: TODO(build)
+    unpack: none
+    binary: hostapd
+    license: BSD
+    built_by: marvin-vendor-builds
+
+# Данные маршрутизации dae: без них доменный split не работает. Релизы
+# ежедневные, поэтому это снапшот, а не долгоживущая версия.
+geo_assets:
+  geoip:
+    url: https://github.com/v2fly/geoip/releases/download/202608050239/geoip.dat
+    version: "202608050239"
+    sha256: TODO(build)
+    target: share/dae/geoip.dat
+  geosite:
+    url: https://github.com/v2fly/domain-list-community/releases/download/20260814022505/dlc.dat
+    version: "20260814022505"
+    sha256: TODO(build)
+    target: share/dae/geosite.dat

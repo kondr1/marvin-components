@@ -3,4 +3,5 @@
 /out/
 *.zip
 *.tar.gz
+*.tar.zst
 *.dat

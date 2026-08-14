@@ -1,0 +1,75 @@
+name: intake
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - manifests/**
+      - scripts/**
+      - container.digest
+      - .github/workflows/intake.yml
+  pull_request:
+    paths:
+      - manifests/**
+      - scripts/**
+  workflow_dispatch:
+
+# Коммит с обновлённым container.digest делает workflow "container" под
+# GITHUB_TOKEN, а такие пуши не запускают другие workflow. После бампа digest
+# intake запускать вручную: gh workflow run intake.yml
+
+concurrency:
+  group: intake-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  intake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: inputs
+        run: |
+          key=$(cat Dockerfile container.digest manifests/* scripts/* \
+                2>/dev/null | sha256sum | cut -c1-16)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # Артефакты upstream неизменяемы: одна и та же версия — один и тот же
+      # файл, качать повторно незачем.
+      - uses: actions/cache@v4
+        with:
+          path: downloads
+          key: intake-downloads-${{ hashFiles('manifests/*.yaml') }}
+          restore-keys: intake-downloads-
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Intake
+        run: |
+          image=$(cat container.digest)
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e BUILD_CONTAINER_DIGEST="$image" \
+            -e BUNDLE_VERSION="$(date -u +%Y-%m-%d).${{ github.run_number }}" \
+            "$image" python3 scripts/intake.py
+
+      - name: Упаковка
+        run: |
+          tar --zstd -cf "marvin-bundle.tar.zst" -C bundle .
+          sha256sum marvin-bundle.tar.zst | tee marvin-bundle.tar.zst.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marvin-bundle-${{ steps.inputs.outputs.key }}
+          path: |
+            marvin-bundle.tar.zst
+            marvin-bundle.tar.zst.sha256
+            bundle/bundle.manifest.yaml

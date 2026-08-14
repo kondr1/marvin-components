@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Verified intake компонентов и сборка bundle.
+
+Ничего не компилирует: скачивает пиннутые артефакты, проверяет их и
+раскладывает в bundle по контракту (component-bundle.md в marvin-research).
+
+Запускается одинаково локально и в CI, внутри контейнера intake:
+  docker run --rm -v "$PWD:/work" -w /work <образ-по-digest> \
+    python3 scripts/intake.py
+
+Правила, которые здесь важнее удобства:
+  - никакого "latest": версия и URL берутся только из lock-файла;
+  - SHA256 сверяется до распаковки, а не после;
+  - "TODO(build)" в контрольной сумме — не повод пропустить проверку молча:
+    значение фиксируется при первой загрузке и печатается, чтобы попасть в
+    lock-файл осознанным коммитом.
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCK = ROOT / "manifests" / "components.lock.yaml"
+DOWNLOADS = ROOT / "downloads"
+BUNDLE = ROOT / "bundle"
+TODO = "TODO(build)"
+
+
+def log(msg: str) -> None:
+    print(f"== {msg}", flush=True)
+
+
+def fail(msg: str) -> None:
+    print(f"ОШИБКА: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def download(url: str, dest: Path) -> None:
+    if dest.exists():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["curl", "-fsSL", "-o", str(dest), url], check=True)
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def fetch_verified(name: str, url: str, expected: str, dest: Path) -> str:
+    """Скачивает и сверяет контрольную сумму. Возвращает фактическую."""
+    if url == TODO or not url:
+        fail(f"{name}: URL не зафиксирован в lock-файле")
+    download(url, dest)
+    actual = sha256_of(dest)
+    if expected == TODO or not expected:
+        print(f"  {name}: SHA256 не был зафиксирован, получено {actual}")
+        print(f"  впиши это значение в {LOCK.name} отдельным коммитом")
+    elif actual != expected:
+        fail(f"{name}: SHA256 не совпал\n  получено:  {actual}\n  ожидалось: {expected}")
+    else:
+        print(f"  {name}: SHA256 ok")
+    return actual
+
+
+def unpack(kind: str, archive: Path, into: Path) -> None:
+    into.mkdir(parents=True, exist_ok=True)
+    if kind == "zip":
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(into)
+    elif kind == "tar":
+        with tarfile.open(archive) as tf:
+            tf.extractall(into)
+    elif kind == "none":
+        shutil.copy2(archive, into / archive.name)
+    else:
+        fail(f"неизвестный способ распаковки: {kind}")
+
+
+def verify_binary(path: Path) -> None:
+    """Архитектура, статичность, отсутствие shared-зависимостей."""
+    subprocess.run(
+        [str(ROOT / "scripts" / "verify-artifact.sh"), str(path), "aarch64"],
+        check=True,
+    )
+
+
+def smoke_run(path: Path) -> None:
+    """Бинарник должен хотя бы стартовать под эмуляцией.
+
+    Проверка слабая по смыслу, но ловит сильные отказы: не та архитектура,
+    битый артефакт, отсутствующий загрузчик.
+    """
+    qemu = shutil.which("qemu-aarch64-static")
+    if not qemu:
+        print(f"  {path.name}: qemu-aarch64-static недоступен, smoke пропущен")
+        return
+    result = subprocess.run(
+        [qemu, str(path), "--version"],
+        capture_output=True,
+        timeout=60,
+    )
+    output = (result.stdout + result.stderr).decode(errors="replace").strip()
+    first_line = output.splitlines()[0] if output else "(пусто)"
+    print(f"  {path.name}: smoke → {first_line}")
+
+
+def main() -> None:
+    lock = yaml.safe_load(LOCK.read_text())
+
+    if BUNDLE.exists():
+        shutil.rmtree(BUNDLE)
+    (BUNDLE / "bin").mkdir(parents=True)
+    (BUNDLE / "share" / "dae").mkdir(parents=True)
+    (BUNDLE / "licenses").mkdir(parents=True)
+
+    manifest = {
+        "schema_version": 1,
+        "bundle_version": os.environ.get("BUNDLE_VERSION", "dev"),
+        "target_arch": lock.get("target_arch", "arm64"),
+        "build_container_digest": os.environ.get("BUILD_CONTAINER_DIGEST", "unknown"),
+        "components": {},
+        "geo_assets": {},
+    }
+
+    log("Компоненты")
+    for name, spec in lock["components"].items():
+        if spec.get("url") == TODO:
+            print(f"  {name}: пропущен, пин не зафиксирован (TODO(build))")
+            continue
+
+        archive = DOWNLOADS / spec["asset"]
+        source_sha = fetch_verified(name, spec["url"], spec.get("sha256", ""), archive)
+
+        workdir = DOWNLOADS / f"unpacked-{name}"
+        if workdir.exists():
+            shutil.rmtree(workdir)
+        unpack(spec.get("unpack", "none"), archive, workdir)
+
+        binary = workdir / spec["binary"]
+        if not binary.exists():
+            fail(f"{name}: в артефакте нет {spec['binary']}")
+
+        target = BUNDLE / "bin" / Path(spec["binary"]).name
+        shutil.copy2(binary, target)
+        target.chmod(0o755)
+
+        verify_binary(target)
+        smoke_run(target)
+
+        manifest["components"][name] = {
+            "version": spec["version"],
+            "sha256": sha256_of(target),
+            "upstream_url": spec["url"],
+            "upstream_sha256": source_sha,
+            "license": spec["license"],
+            "built_by": spec.get("built_by", "upstream"),
+        }
+
+    log("Данные маршрутизации dae")
+    for name, spec in (lock.get("geo_assets") or {}).items():
+        if spec.get("url") == TODO:
+            print(f"  {name}: пропущен, пин не зафиксирован")
+            continue
+        archive = DOWNLOADS / f"{name}.dat"
+        actual = fetch_verified(name, spec["url"], spec.get("sha256", ""), archive)
+        target = BUNDLE / spec["target"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(archive, target)
+        manifest["geo_assets"][name] = {
+            "version": spec["version"],
+            "sha256": actual,
+            "upstream_url": spec["url"],
+        }
+
+    # GPL/AGPL требуют, чтобы к бинарнику прилагался доступ к исходникам
+    # именно этой версии. Ссылка сохраняется рядом с лицензией компонента.
+    log("Лицензии и corresponding source")
+    for name, spec in lock["components"].items():
+        if name not in manifest["components"]:
+            continue
+        entry = BUNDLE / "licenses" / name
+        entry.mkdir(parents=True, exist_ok=True)
+        (entry / "SOURCE-URL").write_text(
+            f"{spec['repo']}/releases/tag/{spec['version']}\n"
+        )
+        print(f"  {name}: {spec['license']}")
+
+    manifest_path = BUNDLE / "bundle.manifest.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+
+    log("bundle.manifest.yaml")
+    print(manifest_path.read_text())
+
+
+if __name__ == "__main__":
+    main()

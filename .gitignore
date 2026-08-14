@@ -1,0 +1,6 @@
+/downloads/
+/bundle/
+/out/
+*.zip
+*.tar.gz
+*.dat

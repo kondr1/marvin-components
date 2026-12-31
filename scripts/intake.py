@@ -63,6 +63,8 @@ def fetch_verified(name: str, url: str, expected: str, dest: Path) -> str:
     """Download and verify the checksum. Returns the actual one."""
     if url == TODO or not url:
         fail(f"{name}: URL is not pinned in the lock file")
+    if dest.exists() and sha256_of(dest) != expected:
+        dest.unlink()
     download(url, dest)
     actual = sha256_of(dest)
     if expected == TODO or not expected:
@@ -82,7 +84,15 @@ def unpack(kind: str, archive: Path, into: Path) -> None:
             zf.extractall(into)
     elif kind == "tar":
         with tarfile.open(archive) as tf:
-            tf.extractall(into)
+            for member in tf:
+                path = Path(member.name)
+                if path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir()):
+                    fail(f"unsupported archive entry: {member.name}")
+                if member.isfile():
+                    target = into / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with tf.extractfile(member) as src, target.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
     elif kind == "none":
         shutil.copy2(archive, into / archive.name)
     else:
@@ -144,10 +154,10 @@ def smoke_run(path: Path) -> None:
     """
     qemu = shutil.which("qemu-aarch64-static")
     if not qemu:
-        print(f"  {path.name}: qemu-aarch64-static unavailable, smoke run skipped")
+        fail("qemu-aarch64-static unavailable")
         return
 
-    # There is no single version flag: daed and AdGuardHome understand
+    # There is no single version flag: dae and AdGuardHome understand
     # --version, hostapd only -v. Try them until a line with digits comes back.
     fallback = ""
     for flag in ("--version", "-v", "-V"):
@@ -156,6 +166,8 @@ def smoke_run(path: Path) -> None:
         )
         output = (result.stdout + result.stderr).decode(errors="replace").strip()
         first_line = output.splitlines()[0] if output else ""
+        if path.name in ("dae", "AdGuardHome") and result.returncode != 0:
+            fail(f"{path.name} did not start: {output[:300]}")
         if any(ch.isdigit() for ch in first_line):
             print(f"  {path.name}: smoke → {first_line}")
             return
@@ -197,6 +209,19 @@ def main() -> None:
         if workdir.exists():
             shutil.rmtree(workdir)
         unpack(spec.get("unpack", "none"), archive, workdir)
+
+        if name == "doona":
+            if not (workdir / "index.html").is_file() or not (workdir / "assets").is_dir():
+                fail("doona: missing frontend assets")
+            if any(p.is_symlink() for p in workdir.rglob("*")):
+                fail("doona: unexpected symlink")
+            shutil.copytree(workdir, BUNDLE / spec["target"])
+            manifest["components"][name] = {
+                "version": spec["version"], "upstream_url": spec["url"],
+                "upstream_sha256": source_sha, "license": spec["license"],
+                "target": spec["target"],
+            }
+            continue
 
         binary = locate_binary(name, workdir, spec["binary"])
 
@@ -244,6 +269,11 @@ def main() -> None:
             f"{spec['repo']}/releases/tag/{spec['version']}\n"
         )
         print(f"  {name}: {spec['license']}")
+
+    with (BUNDLE / "SHA256SUMS").open("w") as sums:
+        for item in sorted(BUNDLE.rglob("*")):
+            if item.is_file() and item.name != "SHA256SUMS":
+                sums.write(f"{sha256_of(item)}  {item.relative_to(BUNDLE)}\n")
 
     manifest_path = BUNDLE / "bundle.manifest.yaml"
     manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))

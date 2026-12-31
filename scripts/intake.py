@@ -84,7 +84,15 @@ def unpack(kind: str, archive: Path, into: Path) -> None:
             zf.extractall(into)
     elif kind == "tar":
         with tarfile.open(archive) as tf:
-            tf.extractall(into, filter="data")
+            for member in tf:
+                path = Path(member.name)
+                if path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir()):
+                    fail(f"unsupported archive entry: {member.name}")
+                if member.isfile():
+                    target = into / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with tf.extractfile(member) as src, target.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
     elif kind == "none":
         shutil.copy2(archive, into / archive.name)
     else:
